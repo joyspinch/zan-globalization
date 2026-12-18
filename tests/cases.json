@@ -1,0 +1,22 @@
+{
+  "datetime_parser": {
+    "arc": true,
+    "out": "tests/conformance/datetime_parser.out",
+    "src": "tests/conformance/datetime_parser.zan"
+  },
+  "globalization_lunar_hardening": {
+    "arc": true,
+    "out": "tests/conformance/globalization_lunar_hardening.out",
+    "src": "tests/conformance/globalization_lunar_hardening.zan"
+  },
+  "lang": {
+    "arc": true,
+    "out": "tests/conformance/lang.out",
+    "src": "tests/conformance/lang.zan"
+  },
+  "lunar": {
+    "arc": true,
+    "out": "tests/conformance/lunar.out",
+    "src": "tests/conformance/lunar.zan"
+  }
+}
