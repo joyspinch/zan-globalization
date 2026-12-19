@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 
 namespace Zan.Globalization;
 
@@ -649,7 +650,7 @@ public class DateParser {
         while (ncL < (long)target) { ncL = ncL * 2L; }
         if (ncL > 67108864L) { ncL = 67108864L; }
         byte[] grown = new byte[(int)ncL];
-        if (pos > 0) { NativeMemory.Copy((nint)grown, (nint)buf, pos); }
+        if (pos > 0) { Buffer.BlockCopy(buf, 0, grown, 0, pos); }
         return grown;
     }
 
@@ -721,7 +722,8 @@ public class DateParser {
         if (v < 0) {
             buf[pos] = 48;
             if (v == -2147483648) {
-                NativeMemory.Copy((nint)buf + (nint)(pos + 1), (nint)"2147483648", 10);
+                buf[pos + 1] = 50; buf[pos + 2] = 49; buf[pos + 3] = 52; buf[pos + 4] = 55; buf[pos + 5] = 52;
+                buf[pos + 6] = 56; buf[pos + 7] = 51; buf[pos + 8] = 54; buf[pos + 9] = 52; buf[pos + 10] = 56;
                 return pos + 11;
             }
             return DateParser.WriteIntInline(buf, pos + 1, 0 - v);
@@ -798,15 +800,12 @@ public class DateParser {
             }
             if (inQuote) {
                 int qstart = i;
-                int qend = NativeMemory.Find(pPtr, i, 39, n - i);
-                i = qend < 0 ? n : qend;
+                while (i < n && (pb[i] & 255) != 39) { i = i + 1; }
                 int qlen = i - qstart;
                 if (qlen > 0) {
                     outBuf = DateParser.EnsureOut(outBuf, oPos, qlen);
-                    if (qlen == 1) {
-                        outBuf[oPos] = pb[qstart];
-                    } else {
-                        NativeMemory.Copy((nint)outBuf + (nint)oPos, pPtr + (nint)qstart, qlen);
+                    for (int qi = 0; qi < qlen; qi = qi + 1) {
+                        outBuf[oPos + qi] = pb[qstart + qi];
                     }
                     oPos = oPos + qlen;
                 }
@@ -862,17 +861,15 @@ public class DateParser {
                     oPos = oPos + 2;
                     break;
                 default:
-                    if (len == 1) {
-                        outBuf[oPos] = (byte)c;
-                    } else {
-                        NativeMemory.Copy((nint)outBuf + (nint)oPos, pPtr + (nint)i, len);
+                    for (int di = 0; di < len; di = di + 1) {
+                        outBuf[oPos + di] = (byte)c;
                     }
                     oPos = oPos + len;
                     break;
             }
             i = j;
         }
-        return NativeMemory.GetString((nint)outBuf, 0, oPos);
+        return Encoding.GetString(outBuf, 0, oPos);
     }
 
     private static int Read2Span(Span<byte> tb, int at, int tn) {
@@ -1088,7 +1085,7 @@ public class DateParser {
             int q = v / 10;
             b[0] = (byte)(48 + q);
             b[1] = (byte)(48 + (v - q * 10));
-            return NativeMemory.GetString((nint)b, 0, 2);
+            return Encoding.GetString(b, 0, 2);
         }
         if (v < 0) { return "0" + Convert.ToString(0L - (long)v); }
         return Convert.ToString(v);
@@ -1104,7 +1101,7 @@ public class DateParser {
             b[0] = (byte)(48 + h);
             b[1] = (byte)(48 + t);
             b[2] = (byte)(48 + (r - t * 10));
-            return NativeMemory.GetString((nint)b, 0, 3);
+            return Encoding.GetString(b, 0, 3);
         }
         if (v < 0) { return "000"; }
         return Convert.ToString(v);
@@ -1123,7 +1120,7 @@ public class DateParser {
             b[1] = (byte)(48 + h);
             b[2] = (byte)(48 + t);
             b[3] = (byte)(48 + (r2 - t * 10));
-            return NativeMemory.GetString((nint)b, 0, 4);
+            return Encoding.GetString(b, 0, 4);
         }
         if (v < 0) { return "0000"; }
         return Convert.ToString(v);

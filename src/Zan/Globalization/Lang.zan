@@ -4,7 +4,6 @@ using System.IO;
 using System.Diagnostics;
 #endif
 using Zan.Json;
-using System.Interop;
 
 namespace Zan.Globalization;
 
@@ -31,11 +30,6 @@ public class Lang {
     private static long dirsEpoch = 0L;
     private static const long MAX_LANG_FILE_BYTES = 16777216L;
 
-    #if WINDOWS
-    [DllImport("kernel32", EntryPoint = "GetUserDefaultLocaleName")]
-    private static extern int WinGetUserDefaultLocaleName(nint lpLocaleName, int cchLocaleName);
-    #endif
-
     private static bool IsSafeCode(string c) {
         if (c == null || c.Length == 0) { return false; }
         if (c == "." || (c[0] & 255) == 46) { return false; }
@@ -49,34 +43,8 @@ public class Lang {
 
     // 探测当前操作系统用户界面语言（返回规范化 BCP-47 如 "zh-CN" / "en-US"，失败返回 "en"）。
     public static string DetectSystemLocale() {
-        #if WINDOWS
-        nint buf = NativeMemory.Alloc(170); // LOCALE_NAME_MAX_LENGTH (85) * 2
-        if (buf != 0) {
-            string loc = "";
-            try {
-                NativeMemory.Fill(buf, 0, 170);
-                int n = Lang.WinGetUserDefaultLocaleName(buf, 85);
-                if (n > 1) {
-                    loc = Wide.Read(buf);
-                }
-            } finally {
-                NativeMemory.Free(buf);
-            }
-            if (loc != null && loc.Length > 0) { return loc.Replace("_", "-"); }
-        }
-        #endif
-        string raw = Environment.GetEnvironmentVariable("LC_ALL");
-        if (raw == null || raw == "") { raw = Environment.GetEnvironmentVariable("LC_MESSAGES"); }
-        if (raw == null || raw == "") { raw = Environment.GetEnvironmentVariable("LANG"); }
-        if (raw != null && raw != "") {
-            string s = raw.Trim();
-            int dot = s.IndexOf(".");
-            if (dot > 0) { s = s.Substring(0, dot); }
-            int at = s.IndexOf("@");
-            if (at > 0) { s = s.Substring(0, at); }
-            s = s.Replace("_", "-");
-            if (s != "" && s != "C" && s != "POSIX") { return s; }
-        }
+        string loc = Environment.GetSystemLocale();
+        if (loc != null && loc != "") { return loc; }
         #if MACOS
         List<string> args = new List<string>();
         args.Add("read");
