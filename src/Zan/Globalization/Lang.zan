@@ -84,9 +84,7 @@ public class Lang {
                 dst = new Dictionary<string, string>();
                 Lang.builtins[langCode] = dst;
             }
-            List<string> keys = entries.Keys;
-            for (int i = 0; i < keys.Count; i = i + 1) {
-                string k = keys[i];
+            foreach (string k in entries) {
                 string v = "";
                 if (entries.TryGetValue(k, out v)) {
                     dst[k] = v;
@@ -107,10 +105,9 @@ public class Lang {
     public static bool HasPacks() {
         lock (Lang.packLock) {
             if (Lang.builtins != null && Lang.builtins.Count > 0) {
-                List<string> bkeys = Lang.builtins.Keys;
-                for (int i = 0; i < bkeys.Count; i = i + 1) {
+                foreach (string bk in Lang.builtins) {
                     Dictionary<string, string> b = null;
-                    if (Lang.builtins.TryGetValue(bkeys[i], out b) && b != null && b.Count > 0) {
+                    if (Lang.builtins.TryGetValue(bk, out b) && b != null && b.Count > 0) {
                         return true;
                     }
                 }
@@ -122,10 +119,9 @@ public class Lang {
                 }
             }
             if (Lang.packs != null && Lang.packs.Count > 0) {
-                List<string> pkeys = Lang.packs.Keys;
-                for (int i = 0; i < pkeys.Count; i = i + 1) {
+                foreach (string pk in Lang.packs) {
                     Dictionary<string, string> p = null;
-                    if (Lang.packs.TryGetValue(pkeys[i], out p) && p != null && p.Count > 0) {
+                    if (Lang.packs.TryGetValue(pk, out p) && p != null && p.Count > 0) {
                         return true;
                     }
                 }
@@ -232,9 +228,7 @@ public class Lang {
                 Dictionary<string, string> b = null;
                 if (Lang.builtins.TryGetValue(code, out b) && b != null) {
                     builtinSeed = new Dictionary<string, string>();
-                    List<string> bkeys = b.Keys;
-                    for (int bi = 0; bi < bkeys.Count; bi = bi + 1) {
-                        string bk = bkeys[bi];
+                    foreach (string bk in b) {
                         string bv = "";
                         if (b.TryGetValue(bk, out bv)) { builtinSeed[bk] = bv; }
                     }
