@@ -35,12 +35,11 @@ public class Lang {
     private static bool IsSafeCode(string c) {
         if (c == null || c.Length == 0) { return false; }
         int n = c.Length;
-        nint p = (nint)c;
-        if ((int)NativeMemory.At<byte>(p, 0L) == 46) { return false; }
+        if ((c[0] & 255) == 46) { return false; }
         for (int i = 0; i < n; i = i + 1) {
-            int b = (int)NativeMemory.At<byte>(p, (long)i);
+            int b = c[i] & 255;
             if (b < 32 || b == 47 || b == 58 || b == 92 || b == 127) { return false; }
-            if (b == 46 && i + 1 < n && (int)NativeMemory.At<byte>(p, (long)(i + 1)) == 46) { return false; }
+            if (b == 46 && i + 1 < n && (c[i + 1] & 255) == 46) { return false; }
         }
         return true;
     }
