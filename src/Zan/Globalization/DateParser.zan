@@ -51,20 +51,23 @@ namespace Zan.Globalization;
 public class DateParser {
     // ---- 宽松解析 ---------------------------------------------------
 
+    [AlwaysInline]
     private static bool IsTrimWs(int c) {
         return c == 32 || (c >= 9 && c <= 13);
     }
 
-    private static bool EqLowerSlice(Span<byte> sb, int start, int len, string lower) {
+    private static bool EqLowerPtr(nint sb, int start, int len, string lower) {
         if (len != lower.Length) { return false; }
+        nint lp = (nint)lower;
         for (int i = 0; i < len; i = i + 1) {
-            int c = sb[start + i] & 255;
+            int c = (int)NativeMemory.At<byte>(sb, (long)(start + i));
             if (c >= 65 && c <= 90) { c = c + 32; }
-            if (c != (lower[i] & 255)) { return false; }
+            if (c != (int)NativeMemory.At<byte>(lp, (long)i)) { return false; }
         }
         return true;
     }
 
+    [AlwaysInline]
     private static DateTime MakeDateTime(int year, int month, int day,
                                          int hour, int minute, int second,
                                          int ms, int offsetMinutes) {
@@ -74,23 +77,24 @@ public class DateParser {
         return DateTime.FromUnixMilliseconds(e * 1000L + (long)ms);
     }
 
-    // 高频 ISO-8601 单遍零分配快路径：
+    // 高频 ISO-8601 单遍零分配零边界检查快路径：
     // YYYY-MM-DD[ (T|t|' ') HH:MM[:SS[.fff...]] [Z|z|±HH:MM|±HHMM|±HH] ]
     // 返回 null 时由调用方回落至 ParseGeneral（或已确认为非法 ISO 日期）。
-    private static DateTime TryParseIsoFast(Span<byte> sb, int start, int end, out bool definitiveFail) {
+    private static DateTime TryParseIsoFast(nint sb, int start, int end, out bool definitiveFail) {
         definitiveFail = false;
         int len = end - start;
         if (len < 10) { return null; }
-        if ((sb[start + 4] & 255) != 45 || (sb[start + 7] & 255) != 45) { return null; }
+        if ((int)NativeMemory.At<byte>(sb, (long)(start + 4)) != 45
+            || (int)NativeMemory.At<byte>(sb, (long)(start + 7)) != 45) { return null; }
 
-        int d0 = (sb[start] & 255) - 48;
-        int d1 = (sb[start + 1] & 255) - 48;
-        int d2 = (sb[start + 2] & 255) - 48;
-        int d3 = (sb[start + 3] & 255) - 48;
-        int m0 = (sb[start + 5] & 255) - 48;
-        int m1 = (sb[start + 6] & 255) - 48;
-        int day0 = (sb[start + 8] & 255) - 48;
-        int day1 = (sb[start + 9] & 255) - 48;
+        int d0 = (int)NativeMemory.At<byte>(sb, (long)start) - 48;
+        int d1 = (int)NativeMemory.At<byte>(sb, (long)(start + 1)) - 48;
+        int d2 = (int)NativeMemory.At<byte>(sb, (long)(start + 2)) - 48;
+        int d3 = (int)NativeMemory.At<byte>(sb, (long)(start + 3)) - 48;
+        int m0 = (int)NativeMemory.At<byte>(sb, (long)(start + 5)) - 48;
+        int m1 = (int)NativeMemory.At<byte>(sb, (long)(start + 6)) - 48;
+        int day0 = (int)NativeMemory.At<byte>(sb, (long)(start + 8)) - 48;
+        int day1 = (int)NativeMemory.At<byte>(sb, (long)(start + 9)) - 48;
         if ((d0 | d1 | d2 | d3 | m0 | m1 | day0 | day1) < 0
             || d0 > 9 || d1 > 9 || d2 > 9 || d3 > 9
             || m0 > 9 || m1 > 9 || day0 > 9 || day1 > 9) {
@@ -108,14 +112,14 @@ public class DateParser {
             return DateParser.MakeDateTime(year, month, day, 0, 0, 0, 0, 0);
         }
 
-        int sep = sb[start + 10] & 255;
+        int sep = (int)NativeMemory.At<byte>(sb, (long)(start + 10));
         if (sep != 84 && sep != 116 && sep != 32) { return null; }
         int i = start + 11;
-        if (i + 5 > end || (sb[i + 2] & 255) != 58) { return null; }
-        int h0 = (sb[i] & 255) - 48;
-        int h1 = (sb[i + 1] & 255) - 48;
-        int min0 = (sb[i + 3] & 255) - 48;
-        int min1 = (sb[i + 4] & 255) - 48;
+        if (i + 5 > end || (int)NativeMemory.At<byte>(sb, (long)(i + 2)) != 58) { return null; }
+        int h0 = (int)NativeMemory.At<byte>(sb, (long)i) - 48;
+        int h1 = (int)NativeMemory.At<byte>(sb, (long)(i + 1)) - 48;
+        int min0 = (int)NativeMemory.At<byte>(sb, (long)(i + 3)) - 48;
+        int min1 = (int)NativeMemory.At<byte>(sb, (long)(i + 4)) - 48;
         if ((h0 | h1 | min0 | min1) < 0 || h0 > 9 || h1 > 9 || min0 > 9 || min1 > 9) {
             return null;
         }
@@ -125,21 +129,21 @@ public class DateParser {
         int ms = 0;
         i = i + 5;
 
-        if (i < end && (sb[i] & 255) == 58) {
+        if (i < end && (int)NativeMemory.At<byte>(sb, (long)i) == 58) {
             i = i + 1;
             if (i + 2 > end) { return null; }
-            int s0 = (sb[i] & 255) - 48;
-            int s1 = (sb[i + 1] & 255) - 48;
-            if (s0 < 0 || s0 > 9 || s1 < 0 || s1 > 9) { return null; }
+            int s0 = (int)NativeMemory.At<byte>(sb, (long)i) - 48;
+            int s1 = (int)NativeMemory.At<byte>(sb, (long)(i + 1)) - 48;
+            if ((s0 | s1) < 0 || s0 > 9 || s1 > 9) { return null; }
             second = s0 * 10 + s1;
             i = i + 2;
-            if (i < end && (sb[i] & 255) == 46) {
+            if (i < end && (int)NativeMemory.At<byte>(sb, (long)i) == 46) {
                 i = i + 1;
                 int f = 0;
                 int fd = 0;
                 int keep = 0;
                 while (i < end) {
-                    int dg = (sb[i] & 255) - 48;
+                    int dg = (int)NativeMemory.At<byte>(sb, (long)i) - 48;
                     if (dg < 0 || dg > 9) { break; }
                     if (keep < 3) { f = f * 10 + dg; keep = keep + 1; }
                     fd = fd + 1;
@@ -153,7 +157,7 @@ public class DateParser {
 
         int offsetMinutes = 0;
         if (i < end) {
-            int tc = sb[i] & 255;
+            int tc = (int)NativeMemory.At<byte>(sb, (long)i);
             if ((tc == 90 || tc == 122) && i + 1 == end) {
                 i = end;
             } else if (tc == 43 || tc == 45) {
@@ -162,7 +166,7 @@ public class DateParser {
                 int ov = 0;
                 int od = 0;
                 while (oi < end) {
-                    int dg = (sb[oi] & 255) - 48;
+                    int dg = (int)NativeMemory.At<byte>(sb, (long)oi) - 48;
                     if (dg < 0 || dg > 9) { break; }
                     od = od + 1;
                     if (od > 4) { return null; }
@@ -172,12 +176,12 @@ public class DateParser {
                 if (od == 0) { return null; }
                 int oh = 0;
                 int om = 0;
-                if (oi < end && (sb[oi] & 255) == 58) {
+                if (oi < end && (int)NativeMemory.At<byte>(sb, (long)oi) == 58) {
                     oi = oi + 1;
                     int mv = 0;
                     int md2 = 0;
                     while (oi < end) {
-                        int dg = (sb[oi] & 255) - 48;
+                        int dg = (int)NativeMemory.At<byte>(sb, (long)oi) - 48;
                         if (dg < 0 || dg > 9) { break; }
                         md2 = md2 + 1;
                         if (md2 > 2) { return null; }
@@ -220,15 +224,15 @@ public class DateParser {
         if (text == null) { return null; }
         int tlen = text.Length;
         if (tlen == 0) { return null; }
-        Span<byte> sb = new Span<byte>((nint)text, tlen);
+        nint sb = (nint)text;
         int start = 0;
         int end = tlen;
-        while (start < end && DateParser.IsTrimWs(sb[start] & 255)) { start = start + 1; }
-        while (end > start && DateParser.IsTrimWs(sb[end - 1] & 255)) { end = end - 1; }
+        while (start < end && DateParser.IsTrimWs((int)NativeMemory.At<byte>(sb, (long)start))) { start = start + 1; }
+        while (end > start && DateParser.IsTrimWs((int)NativeMemory.At<byte>(sb, (long)(end - 1)))) { end = end - 1; }
         int len = end - start;
         if (len == 0) { return null; }
 
-        int c0 = sb[start] & 255;
+        int c0 = (int)NativeMemory.At<byte>(sb, (long)start);
         // 高频 ISO-8601 零分配单遍快路径（免 UtcNow 与 ToLower）
         if (c0 >= 48 && c0 <= 57 && len >= 10) {
             bool definitiveFail = false;
@@ -240,20 +244,20 @@ public class DateParser {
         // 相对词仅在长度与首字母命中时按需取 UtcNow（零 ToLower 分配）
         if (len == 3 || len == 5 || len == 8 || len == 9) {
             int lc0 = (c0 >= 65 && c0 <= 90) ? (c0 + 32) : c0;
-            if (lc0 == 110 && len == 3 && DateParser.EqLowerSlice(sb, start, 3, "now")) {
+            if (lc0 == 110 && len == 3 && DateParser.EqLowerPtr(sb, start, 3, "now")) {
                 return DateTime.UtcNow();
             }
             if (lc0 == 116) {
-                if (len == 5 && DateParser.EqLowerSlice(sb, start, 5, "today")) {
+                if (len == 5 && DateParser.EqLowerPtr(sb, start, 5, "today")) {
                     DateTime now = DateTime.UtcNow();
                     return DateTime.FromDate(now.year, now.month, now.day);
                 }
-                if (len == 8 && DateParser.EqLowerSlice(sb, start, 8, "tomorrow")) {
+                if (len == 8 && DateParser.EqLowerPtr(sb, start, 8, "tomorrow")) {
                     DateTime now = DateTime.UtcNow();
                     return DateTime.FromDate(now.year, now.month, now.day).AddDays(1);
                 }
             }
-            if (lc0 == 121 && len == 9 && DateParser.EqLowerSlice(sb, start, 9, "yesterday")) {
+            if (lc0 == 121 && len == 9 && DateParser.EqLowerPtr(sb, start, 9, "yesterday")) {
                 DateTime now = DateTime.UtcNow();
                 return DateTime.FromDate(now.year, now.month, now.day).AddDays(-1);
             }
@@ -271,84 +275,86 @@ public class DateParser {
         return r;
     }
 
-    private static int ChineseMarkerSpan(Span<byte> sb, int i, int end) {
+    [AlwaysInline]
+    private static int ChineseMarkerPtr(nint sb, int i, int end) {
         if (i + 3 > end) { return 0; }
-        int b0 = sb[i] & 255;
+        int b0 = (int)NativeMemory.At<byte>(sb, (long)i);
         if (b0 == 0xE5) {
-            if ((sb[i + 1] & 255) == 0xB9 && (sb[i + 2] & 255) == 0xB4) { return 1; }  // 年
+            if ((int)NativeMemory.At<byte>(sb, (long)(i + 1)) == 0xB9
+                && (int)NativeMemory.At<byte>(sb, (long)(i + 2)) == 0xB4) { return 1; }  // 年
             return 0;
         }
         if (b0 == 0xE6) {
-            int b1 = sb[i + 1] & 255;
-            if (b1 == 0x9C && (sb[i + 2] & 255) == 0x88) { return 2; }  // 月
-            if (b1 == 0x97 && (sb[i + 2] & 255) == 0xA5) { return 3; }  // 日
+            int b1 = (int)NativeMemory.At<byte>(sb, (long)(i + 1));
+            if (b1 == 0x9C && (int)NativeMemory.At<byte>(sb, (long)(i + 2)) == 0x88) { return 2; }  // 月
+            if (b1 == 0x97 && (int)NativeMemory.At<byte>(sb, (long)(i + 2)) == 0xA5) { return 3; }  // 日
         }
         return 0;
     }
 
-    private static int MatchMonthSpan(Span<byte> sb, int start, int len) {
+    private static int MatchMonthPtr(nint sb, int start, int len) {
         if (len < 3 || len > 9) { return 0; }
-        int c0 = sb[start] & 255;
+        int c0 = (int)NativeMemory.At<byte>(sb, (long)start);
         if (c0 >= 65 && c0 <= 90) { c0 = c0 + 32; }
         switch (c0) {
             case 106: // j: jan/january, jun/june, jul/july
                 if (len == 3) {
-                    if (DateParser.EqLowerSlice(sb, start, 3, "jan")) { return 1; }
-                    if (DateParser.EqLowerSlice(sb, start, 3, "jun")) { return 6; }
-                    if (DateParser.EqLowerSlice(sb, start, 3, "jul")) { return 7; }
+                    if (DateParser.EqLowerPtr(sb, start, 3, "jan")) { return 1; }
+                    if (DateParser.EqLowerPtr(sb, start, 3, "jun")) { return 6; }
+                    if (DateParser.EqLowerPtr(sb, start, 3, "jul")) { return 7; }
                 } else if (len == 4) {
-                    if (DateParser.EqLowerSlice(sb, start, 4, "june")) { return 6; }
-                    if (DateParser.EqLowerSlice(sb, start, 4, "july")) { return 7; }
-                } else if (len == 7 && DateParser.EqLowerSlice(sb, start, 7, "january")) {
+                    if (DateParser.EqLowerPtr(sb, start, 4, "june")) { return 6; }
+                    if (DateParser.EqLowerPtr(sb, start, 4, "july")) { return 7; }
+                } else if (len == 7 && DateParser.EqLowerPtr(sb, start, 7, "january")) {
                     return 1;
                 }
                 return 0;
             case 102: // f: feb/february
-                if ((len == 3 && DateParser.EqLowerSlice(sb, start, 3, "feb"))
-                    || (len == 8 && DateParser.EqLowerSlice(sb, start, 8, "february"))) { return 2; }
+                if ((len == 3 && DateParser.EqLowerPtr(sb, start, 3, "feb"))
+                    || (len == 8 && DateParser.EqLowerPtr(sb, start, 8, "february"))) { return 2; }
                 return 0;
             case 109: // m: mar/march, may
                 if (len == 3) {
-                    if (DateParser.EqLowerSlice(sb, start, 3, "mar")) { return 3; }
-                    if (DateParser.EqLowerSlice(sb, start, 3, "may")) { return 5; }
-                } else if (len == 5 && DateParser.EqLowerSlice(sb, start, 5, "march")) {
+                    if (DateParser.EqLowerPtr(sb, start, 3, "mar")) { return 3; }
+                    if (DateParser.EqLowerPtr(sb, start, 3, "may")) { return 5; }
+                } else if (len == 5 && DateParser.EqLowerPtr(sb, start, 5, "march")) {
                     return 3;
                 }
                 return 0;
             case 97: // a: apr/april, aug/august
                 if (len == 3) {
-                    if (DateParser.EqLowerSlice(sb, start, 3, "apr")) { return 4; }
-                    if (DateParser.EqLowerSlice(sb, start, 3, "aug")) { return 8; }
-                } else if (len == 5 && DateParser.EqLowerSlice(sb, start, 5, "april")) {
+                    if (DateParser.EqLowerPtr(sb, start, 3, "apr")) { return 4; }
+                    if (DateParser.EqLowerPtr(sb, start, 3, "aug")) { return 8; }
+                } else if (len == 5 && DateParser.EqLowerPtr(sb, start, 5, "april")) {
                     return 4;
-                } else if (len == 6 && DateParser.EqLowerSlice(sb, start, 6, "august")) {
+                } else if (len == 6 && DateParser.EqLowerPtr(sb, start, 6, "august")) {
                     return 8;
                 }
                 return 0;
             case 115: // s: sep/sept/september
-                if ((len == 3 && DateParser.EqLowerSlice(sb, start, 3, "sep"))
-                    || (len == 4 && DateParser.EqLowerSlice(sb, start, 4, "sept"))
-                    || (len == 9 && DateParser.EqLowerSlice(sb, start, 9, "september"))) { return 9; }
+                if ((len == 3 && DateParser.EqLowerPtr(sb, start, 3, "sep"))
+                    || (len == 4 && DateParser.EqLowerPtr(sb, start, 4, "sept"))
+                    || (len == 9 && DateParser.EqLowerPtr(sb, start, 9, "september"))) { return 9; }
                 return 0;
             case 111: // o: oct/october
-                if ((len == 3 && DateParser.EqLowerSlice(sb, start, 3, "oct"))
-                    || (len == 7 && DateParser.EqLowerSlice(sb, start, 7, "october"))) { return 10; }
+                if ((len == 3 && DateParser.EqLowerPtr(sb, start, 3, "oct"))
+                    || (len == 7 && DateParser.EqLowerPtr(sb, start, 7, "october"))) { return 10; }
                 return 0;
             case 110: // n: nov/november
-                if ((len == 3 && DateParser.EqLowerSlice(sb, start, 3, "nov"))
-                    || (len == 8 && DateParser.EqLowerSlice(sb, start, 8, "november"))) { return 11; }
+                if ((len == 3 && DateParser.EqLowerPtr(sb, start, 3, "nov"))
+                    || (len == 8 && DateParser.EqLowerPtr(sb, start, 8, "november"))) { return 11; }
                 return 0;
             case 100: // d: dec/december
-                if ((len == 3 && DateParser.EqLowerSlice(sb, start, 3, "dec"))
-                    || (len == 8 && DateParser.EqLowerSlice(sb, start, 8, "december"))) { return 12; }
+                if ((len == 3 && DateParser.EqLowerPtr(sb, start, 3, "dec"))
+                    || (len == 8 && DateParser.EqLowerPtr(sb, start, 8, "december"))) { return 12; }
                 return 0;
             default:
                 return 0;
         }
     }
 
-    // 宽松解析的核心（零子串、零 ToLower、按需懒取 UtcNow）。
-    static DateTime ParseGeneralSlice(Span<byte> sb, int i, int n) {
+    // 宽松解析的核心（零子串、零 ToLower、零边界检查、按需懒取 UtcNow）。
+    static DateTime ParseGeneralSlice(nint sb, int i, int n) {
         int year = 0; int month = 0; int day = 0;
         bool haveYear = false; bool haveMonth = false; bool haveDay = false;
         int hour = 0; int minute = 0; int second = 0; int ms = 0;
@@ -363,13 +369,13 @@ public class DateParser {
         int nums = 0;
 
         while (i < n) {
-            int c = sb[i] & 255;
+            int c = (int)NativeMemory.At<byte>(sb, (long)i);
             if (c == 32 || c == 9) { i = i + 1; continue; }
 
             if (c >= 48 && c <= 57) {
                 int v = 0; int digits = 0;
                 while (i < n) {
-                    int d = sb[i] & 255;
+                    int d = (int)NativeMemory.At<byte>(sb, (long)i);
                     if (d < 48 || d > 57) { break; }
                     digits = digits + 1;
                     if (digits > 8) { return null; }
@@ -377,12 +383,12 @@ public class DateParser {
                     i = i + 1;
                 }
                 // 后面是 ':' → 这是时间的小时，后面继续读分秒。
-                if (i < n && (sb[i] & 255) == 58) {
+                if (i < n && (int)NativeMemory.At<byte>(sb, (long)i) == 58) {
                     hour = v;
                     i = i + 1;
                     int mv = 0; int md = 0;
                     while (i < n) {
-                        int d = sb[i] & 255;
+                        int d = (int)NativeMemory.At<byte>(sb, (long)i);
                         if (d < 48 || d > 57) { break; }
                         md = md + 1;
                         if (md > 4) { return null; }
@@ -391,11 +397,11 @@ public class DateParser {
                     }
                     if (md == 0) { return null; }
                     minute = mv;
-                    if (i < n && (sb[i] & 255) == 58) {
+                    if (i < n && (int)NativeMemory.At<byte>(sb, (long)i) == 58) {
                         i = i + 1;
                         int sv = 0; int sd = 0;
                         while (i < n) {
-                            int d = sb[i] & 255;
+                            int d = (int)NativeMemory.At<byte>(sb, (long)i);
                             if (d < 48 || d > 57) { break; }
                             sd = sd + 1;
                             if (sd > 4) { return null; }
@@ -404,11 +410,11 @@ public class DateParser {
                         }
                         if (sd == 0) { return null; }
                         second = sv;
-                        if (i < n && (sb[i] & 255) == 46) {
+                        if (i < n && (int)NativeMemory.At<byte>(sb, (long)i) == 46) {
                             i = i + 1;
                             int f = 0; int fd = 0; int keep = 0;
                             while (i < n) {
-                                int d = sb[i] & 255;
+                                int d = (int)NativeMemory.At<byte>(sb, (long)i);
                                 if (d < 48 || d > 57) { break; }
                                 if (keep < 3) { f = f * 10 + (d - 48); keep = keep + 1; }
                                 fd = fd + 1; i = i + 1;
@@ -422,11 +428,14 @@ public class DateParser {
                     continue;
                 }
                 // 后面是中文标记 → 角色确定。
-                if (i + 3 <= n && ((sb[i] & 255) == 0xE5 || (sb[i] & 255) == 0xE6)) {
-                    int mark = DateParser.ChineseMarkerSpan(sb, i, n);
-                    if (mark == 1) { year = v; haveYear = true; i = i + 3; continue; }
-                    if (mark == 2) { month = v; haveMonth = true; i = i + 3; continue; }
-                    if (mark == 3) { day = v; haveDay = true; i = i + 3; continue; }
+                if (i + 3 <= n) {
+                    int ch0 = (int)NativeMemory.At<byte>(sb, (long)i);
+                    if (ch0 == 0xE5 || ch0 == 0xE6) {
+                        int mark = DateParser.ChineseMarkerPtr(sb, i, n);
+                        if (mark == 1) { year = v; haveYear = true; i = i + 3; continue; }
+                        if (mark == 2) { month = v; haveMonth = true; i = i + 3; continue; }
+                        if (mark == 3) { day = v; haveDay = true; i = i + 3; continue; }
+                    }
                 }
                 // 普通数字：按出现顺序存起来，等会儿按规则定角色。
                 if (nums == 0) { nv1 = v; nd1 = digits; }
@@ -440,7 +449,7 @@ public class DateParser {
             if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
                 int start = i;
                 while (i < n) {
-                    int d = sb[i] & 255;
+                    int d = (int)NativeMemory.At<byte>(sb, (long)i);
                     if (!((d >= 65 && d <= 90) || (d >= 97 && d <= 122))) { break; }
                     i = i + 1;
                 }
@@ -453,7 +462,7 @@ public class DateParser {
                 }
                 if (wlen == 2) {
                     int lc0 = (c >= 65 && c <= 90) ? (c + 32) : c;
-                    int lc1 = sb[start + 1] & 255;
+                    int lc1 = (int)NativeMemory.At<byte>(sb, (long)(start + 1));
                     if (lc1 >= 65 && lc1 <= 90) { lc1 = lc1 + 32; }
                     if (lc1 == 109) { // 'm'
                         if (lc0 == 97) { haveAmPm = true; pm = false; continue; } // am
@@ -461,7 +470,7 @@ public class DateParser {
                     }
                     return null;
                 }
-                int m = DateParser.MatchMonthSpan(sb, start, wlen);
+                int m = DateParser.MatchMonthPtr(sb, start, wlen);
                 if (m > 0) {
                     month = m; haveMonth = true;
                     continue;
@@ -475,7 +484,7 @@ public class DateParser {
                 int oi = i + 1;
                 int ov = 0; int od = 0;
                 while (oi < n) {
-                    int d = sb[oi] & 255;
+                    int d = (int)NativeMemory.At<byte>(sb, (long)oi);
                     if (d < 48 || d > 57) { break; }
                     od = od + 1;
                     if (od > 4) { return null; }
@@ -484,11 +493,11 @@ public class DateParser {
                 }
                 if (od == 0) { return null; }
                 int oh = 0; int om = 0;
-                if (oi < n && (sb[oi] & 255) == 58) {
+                if (oi < n && (int)NativeMemory.At<byte>(sb, (long)oi) == 58) {
                     oi = oi + 1;
                     int mv = 0; int md2 = 0;
                     while (oi < n) {
-                        int d = sb[oi] & 255;
+                        int d = (int)NativeMemory.At<byte>(sb, (long)oi);
                         if (d < 48 || d > 57) { break; }
                         md2 = md2 + 1;
                         if (md2 > 2) { return null; }
@@ -511,7 +520,7 @@ public class DateParser {
 
             // 其余标点：日期分隔符（'-' '/' '.' ','）与中文标记之外的一律拒绝。
             if (c == 45 || c == 47 || c == 46 || c == 44) { i = i + 1; continue; }
-            if (DateParser.ChineseMarkerSpan(sb, i, n) > 0) { i = i + 3; continue; }
+            if (DateParser.ChineseMarkerPtr(sb, i, n) > 0) { i = i + 3; continue; }
             return null;
         }
 
@@ -621,8 +630,7 @@ public class DateParser {
     // 英文月名 → 月份；不是月名返回 0（零 ToLower 分配）。
     public static int MonthFromName(string name) {
         if (name == null || name.Length < 3 || name.Length > 9) { return 0; }
-        Span<byte> sb = new Span<byte>((nint)name, name.Length);
-        return DateParser.MatchMonthSpan(sb, 0, name.Length);
+        return DateParser.MatchMonthPtr((nint)name, 0, name.Length);
     }
 
     // 中文标记：年(1) / 月(2) / 日(3)；不是则返回 0。
@@ -639,6 +647,13 @@ public class DateParser {
 
     // ---- 模式格式化与精确解析 ---------------------------------------
 
+    private static const string Digits200 =
+        "0001020304050607080910111213141516171819"
+        + "2021222324252627282930313233343536373839"
+        + "4041424344454647484950515253545556575859"
+        + "6061626364656667686970717273747576777879"
+        + "8081828384858687888990919293949596979899";
+
     private static byte[] EnsureOut(byte[] buf, int pos, int need) {
         if (need < 0 || pos > 67108864 - need) {
             throw new InvalidOperationException("DateParser.Format output exceeds limit");
@@ -654,138 +669,137 @@ public class DateParser {
         return grown;
     }
 
-    private static int WriteIntInline(byte[] buf, int pos, int v) {
+    private static int WriteIntInlinePtr(nint dst, int pos, int v) {
         long lv = (long)v;
         if (lv < 0L) {
-            buf[pos] = 45;
+            NativeMemory.At<byte>(dst, (long)pos) = (byte)45;
             pos = pos + 1;
             lv = 0L - lv;
         }
         if (lv < 10L) {
-            buf[pos] = (byte)(48L + lv);
+            NativeMemory.At<byte>(dst, (long)pos) = (byte)(48L + lv);
             return pos + 1;
         }
         if (lv < 100L) {
-            long q = lv / 10L;
-            buf[pos] = (byte)(48L + q);
-            buf[pos + 1] = (byte)(48L + (lv - q * 10L));
+            nint dp = (nint)DateParser.Digits200 + (nint)(lv << 1);
+            NativeMemory.WriteUnaligned<ushort>(dst + (nint)pos, NativeMemory.ReadUnaligned<ushort>(dp));
             return pos + 2;
         }
         if (lv < 1000L) {
             long h = lv / 100L;
             long r = lv - h * 100L;
-            long t = r / 10L;
-            buf[pos] = (byte)(48L + h);
-            buf[pos + 1] = (byte)(48L + t);
-            buf[pos + 2] = (byte)(48L + (r - t * 10L));
+            NativeMemory.At<byte>(dst, (long)pos) = (byte)(48L + h);
+            nint dp = (nint)DateParser.Digits200 + (nint)(r << 1);
+            NativeMemory.WriteUnaligned<ushort>(dst + (nint)(pos + 1), NativeMemory.ReadUnaligned<ushort>(dp));
             return pos + 3;
         }
         if (lv < 10000L) {
-            long th = lv / 1000L;
-            long r1 = lv - th * 1000L;
-            long h = r1 / 100L;
-            long r2 = r1 - h * 100L;
-            long t = r2 / 10L;
-            buf[pos] = (byte)(48L + th);
-            buf[pos + 1] = (byte)(48L + h);
-            buf[pos + 2] = (byte)(48L + t);
-            buf[pos + 3] = (byte)(48L + (r2 - t * 10L));
+            long hi = lv / 100L;
+            long lo = lv - hi * 100L;
+            nint dBase = (nint)DateParser.Digits200;
+            NativeMemory.WriteUnaligned<ushort>(dst + (nint)pos, NativeMemory.ReadUnaligned<ushort>(dBase + (nint)(hi << 1)));
+            NativeMemory.WriteUnaligned<ushort>(dst + (nint)(pos + 2), NativeMemory.ReadUnaligned<ushort>(dBase + (nint)(lo << 1)));
             return pos + 4;
         }
-        // 一般正整数（>=10000，兼容 INT_MIN）
         int start = pos;
         while (lv > 0L) {
             long q = lv / 10L;
-            buf[pos] = (byte)(48L + (lv - q * 10L));
+            NativeMemory.At<byte>(dst, (long)pos) = (byte)(48L + (lv - q * 10L));
             pos = pos + 1;
             lv = q;
         }
-        int lo = start;
-        int hi = pos - 1;
-        while (lo < hi) {
-            byte tmp = buf[lo];
-            buf[lo] = buf[hi];
-            buf[hi] = tmp;
-            lo = lo + 1;
-            hi = hi - 1;
+        int loIdx = start;
+        int hiIdx = pos - 1;
+        while (loIdx < hiIdx) {
+            byte tmp = NativeMemory.At<byte>(dst, (long)loIdx);
+            NativeMemory.At<byte>(dst, (long)loIdx) = NativeMemory.At<byte>(dst, (long)hiIdx);
+            NativeMemory.At<byte>(dst, (long)hiIdx) = tmp;
+            loIdx = loIdx + 1;
+            hiIdx = hiIdx - 1;
         }
         return pos;
     }
 
-    private static int WritePad2(byte[] buf, int pos, int v) {
+    [AlwaysInline]
+    private static int WritePad2Ptr(nint dst, int pos, int v) {
         if (v >= 0 && v < 100) {
-            int q = v / 10;
-            buf[pos] = (byte)(48 + q);
-            buf[pos + 1] = (byte)(48 + (v - q * 10));
+            nint dp = (nint)DateParser.Digits200 + (nint)(v << 1);
+            NativeMemory.WriteUnaligned<ushort>(dst + (nint)pos, NativeMemory.ReadUnaligned<ushort>(dp));
             return pos + 2;
         }
         if (v < 0) {
-            buf[pos] = 48;
+            NativeMemory.At<byte>(dst, (long)pos) = (byte)48;
             if (v == -2147483648) {
-                buf[pos + 1] = 50; buf[pos + 2] = 49; buf[pos + 3] = 52; buf[pos + 4] = 55; buf[pos + 5] = 52;
-                buf[pos + 6] = 56; buf[pos + 7] = 51; buf[pos + 8] = 54; buf[pos + 9] = 52; buf[pos + 10] = 56;
+                NativeMemory.Copy(dst + (nint)(pos + 1), (nint)"2147483648", 10UL);
                 return pos + 11;
             }
-            return DateParser.WriteIntInline(buf, pos + 1, 0 - v);
+            return DateParser.WriteIntInlinePtr(dst, pos + 1, 0 - v);
         }
-        return DateParser.WriteIntInline(buf, pos, v);
+        return DateParser.WriteIntInlinePtr(dst, pos, v);
     }
 
-    private static int WritePad3(byte[] buf, int pos, int v) {
+    [AlwaysInline]
+    private static int WritePad3Ptr(nint dst, int pos, int v) {
         if (v >= 0 && v < 1000) {
             int h = v / 100;
             int r = v - h * 100;
-            int t = r / 10;
-            buf[pos] = (byte)(48 + h);
-            buf[pos + 1] = (byte)(48 + t);
-            buf[pos + 2] = (byte)(48 + (r - t * 10));
+            NativeMemory.At<byte>(dst, (long)pos) = (byte)(48 + h);
+            nint dp = (nint)DateParser.Digits200 + (nint)(r << 1);
+            NativeMemory.WriteUnaligned<ushort>(dst + (nint)(pos + 1), NativeMemory.ReadUnaligned<ushort>(dp));
             return pos + 3;
         }
         if (v < 0) {
-            buf[pos] = 48; buf[pos + 1] = 48; buf[pos + 2] = 48;
+            NativeMemory.At<byte>(dst, (long)pos) = (byte)48;
+            NativeMemory.At<byte>(dst, (long)(pos + 1)) = (byte)48;
+            NativeMemory.At<byte>(dst, (long)(pos + 2)) = (byte)48;
             return pos + 3;
         }
-        return DateParser.WriteIntInline(buf, pos, v);
+        return DateParser.WriteIntInlinePtr(dst, pos, v);
     }
 
-    private static int WritePad4(byte[] buf, int pos, int v) {
+    [AlwaysInline]
+    private static int WritePad4Ptr(nint dst, int pos, int v) {
         if (v >= 0 && v < 10000) {
-            int th = v / 1000;
-            int r1 = v - th * 1000;
-            int h = r1 / 100;
-            int r2 = r1 - h * 100;
-            int t = r2 / 10;
-            buf[pos] = (byte)(48 + th);
-            buf[pos + 1] = (byte)(48 + h);
-            buf[pos + 2] = (byte)(48 + t);
-            buf[pos + 3] = (byte)(48 + (r2 - t * 10));
+            int hi = v / 100;
+            int lo = v - hi * 100;
+            nint dBase = (nint)DateParser.Digits200;
+            NativeMemory.WriteUnaligned<ushort>(dst + (nint)pos, NativeMemory.ReadUnaligned<ushort>(dBase + (nint)(hi << 1)));
+            NativeMemory.WriteUnaligned<ushort>(dst + (nint)(pos + 2), NativeMemory.ReadUnaligned<ushort>(dBase + (nint)(lo << 1)));
             return pos + 4;
         }
         if (v < 0) {
-            buf[pos] = 48; buf[pos + 1] = 48; buf[pos + 2] = 48; buf[pos + 3] = 48;
+            NativeMemory.At<byte>(dst, (long)pos) = (byte)48;
+            NativeMemory.At<byte>(dst, (long)(pos + 1)) = (byte)48;
+            NativeMemory.At<byte>(dst, (long)(pos + 2)) = (byte)48;
+            NativeMemory.At<byte>(dst, (long)(pos + 3)) = (byte)48;
             return pos + 4;
         }
-        return DateParser.WriteIntInline(buf, pos, v);
+        return DateParser.WriteIntInlinePtr(dst, pos, v);
     }
 
-    // 按模式串格式化时刻（单缓冲直写，零 Pad/Substring 临时串分配）。
+    // 按模式串格式化时刻（零边界检查双位查表单缓冲直写 + Buffer.GetString）。
     public static string Format(DateTime value, string pattern) {
         if (value == null || pattern == null) { return ""; }
         int n = pattern.Length;
         if (n == 0) { return ""; }
         nint pPtr = (nint)pattern;
-        Span<byte> pb = new Span<byte>(pPtr, n);
         byte[] outBuf = new byte[n + 32];
+        int cap = outBuf.Length;
+        nint dst = (nint)outBuf;
         int oPos = 0;
         int i = 0;
         bool inQuote = false;
         while (i < n) {
-            int c = pb[i] & 255;
-            if (c == 39) {   // '\''：引号段（段内两个单引号 = 一个字面量单引号）
+            int c = (int)NativeMemory.At<byte>(pPtr, (long)i);
+            if (c == 39) {
                 if (inQuote) {
-                    if (i + 1 < n && (pb[i + 1] & 255) == 39) {
-                        outBuf = DateParser.EnsureOut(outBuf, oPos, 1);
-                        outBuf[oPos] = 39;
+                    if (i + 1 < n && (int)NativeMemory.At<byte>(pPtr, (long)(i + 1)) == 39) {
+                        if (oPos + 1 > cap) {
+                            outBuf = DateParser.EnsureOut(outBuf, oPos, 1);
+                            cap = outBuf.Length;
+                            dst = (nint)outBuf;
+                        }
+                        NativeMemory.At<byte>(dst, (long)oPos) = (byte)39;
                         oPos = oPos + 1;
                         i = i + 2;
                         continue;
@@ -800,94 +814,108 @@ public class DateParser {
             }
             if (inQuote) {
                 int qstart = i;
-                while (i < n && (pb[i] & 255) != 39) { i = i + 1; }
+                while (i < n && (int)NativeMemory.At<byte>(pPtr, (long)i) != 39) { i = i + 1; }
                 int qlen = i - qstart;
                 if (qlen > 0) {
-                    outBuf = DateParser.EnsureOut(outBuf, oPos, qlen);
-                    for (int qi = 0; qi < qlen; qi = qi + 1) {
-                        outBuf[oPos + qi] = pb[qstart + qi];
+                    if (oPos + qlen > cap) {
+                        outBuf = DateParser.EnsureOut(outBuf, oPos, qlen);
+                        cap = outBuf.Length;
+                        dst = (nint)outBuf;
                     }
+                    NativeMemory.Copy(dst + (nint)oPos, pPtr + (nint)qstart, (ulong)qlen);
                     oPos = oPos + qlen;
                 }
                 continue;
             }
             int j = i + 1;
-            while (j < n && (pb[j] & 255) == c) { j = j + 1; }
+            while (j < n && (int)NativeMemory.At<byte>(pPtr, (long)j) == c) { j = j + 1; }
             int len = j - i;
-            outBuf = DateParser.EnsureOut(outBuf, oPos, len > 16 ? len : 16);
+            int need = len > 16 ? len : 16;
+            if (oPos + need > cap) {
+                outBuf = DateParser.EnsureOut(outBuf, oPos, need);
+                cap = outBuf.Length;
+                dst = (nint)outBuf;
+            }
             switch (c) {
                 case 121: // y
-                    if (len >= 4) { oPos = DateParser.WritePad4(outBuf, oPos, value.year); }
+                    if (len >= 4) { oPos = DateParser.WritePad4Ptr(dst, oPos, value.year); }
                     else {
                         int yy = value.year % 100;
                         if (yy < 0) { yy = 0 - yy; }
-                        oPos = DateParser.WritePad2(outBuf, oPos, yy);
+                        oPos = DateParser.WritePad2Ptr(dst, oPos, yy);
                     }
                     break;
                 case 77:  // M 月
-                    if (len >= 2) { oPos = DateParser.WritePad2(outBuf, oPos, value.month); }
-                    else { oPos = DateParser.WriteIntInline(outBuf, oPos, value.month); }
+                    if (len >= 2) { oPos = DateParser.WritePad2Ptr(dst, oPos, value.month); }
+                    else { oPos = DateParser.WriteIntInlinePtr(dst, oPos, value.month); }
                     break;
                 case 100: // d 日
-                    if (len >= 2) { oPos = DateParser.WritePad2(outBuf, oPos, value.day); }
-                    else { oPos = DateParser.WriteIntInline(outBuf, oPos, value.day); }
+                    if (len >= 2) { oPos = DateParser.WritePad2Ptr(dst, oPos, value.day); }
+                    else { oPos = DateParser.WriteIntInlinePtr(dst, oPos, value.day); }
                     break;
                 case 72:  // H 24 小时
-                    if (len >= 2) { oPos = DateParser.WritePad2(outBuf, oPos, value.hour); }
-                    else { oPos = DateParser.WriteIntInline(outBuf, oPos, value.hour); }
+                    if (len >= 2) { oPos = DateParser.WritePad2Ptr(dst, oPos, value.hour); }
+                    else { oPos = DateParser.WriteIntInlinePtr(dst, oPos, value.hour); }
                     break;
                 case 104: // h 12 小时
                     int h12 = value.hour % 12;
                     if (h12 == 0) { h12 = 12; }
-                    if (len >= 2) { oPos = DateParser.WritePad2(outBuf, oPos, h12); }
-                    else { oPos = DateParser.WriteIntInline(outBuf, oPos, h12); }
+                    if (len >= 2) { oPos = DateParser.WritePad2Ptr(dst, oPos, h12); }
+                    else { oPos = DateParser.WriteIntInlinePtr(dst, oPos, h12); }
                     break;
                 case 109: // m 分
-                    if (len >= 2) { oPos = DateParser.WritePad2(outBuf, oPos, value.minute); }
-                    else { oPos = DateParser.WriteIntInline(outBuf, oPos, value.minute); }
+                    if (len >= 2) { oPos = DateParser.WritePad2Ptr(dst, oPos, value.minute); }
+                    else { oPos = DateParser.WriteIntInlinePtr(dst, oPos, value.minute); }
                     break;
                 case 115: // s 秒
-                    if (len >= 2) { oPos = DateParser.WritePad2(outBuf, oPos, value.second); }
-                    else { oPos = DateParser.WriteIntInline(outBuf, oPos, value.second); }
+                    if (len >= 2) { oPos = DateParser.WritePad2Ptr(dst, oPos, value.second); }
+                    else { oPos = DateParser.WriteIntInlinePtr(dst, oPos, value.second); }
                     break;
                 case 102: // f 毫秒
-                    if (len >= 3) { oPos = DateParser.WritePad3(outBuf, oPos, value.millisecond); }
-                    else if (len == 2) { oPos = DateParser.WritePad2(outBuf, oPos, value.millisecond / 10); }
-                    else { oPos = DateParser.WriteIntInline(outBuf, oPos, value.millisecond / 100); }
+                    if (len >= 3) { oPos = DateParser.WritePad3Ptr(dst, oPos, value.millisecond); }
+                    else if (len == 2) { oPos = DateParser.WritePad2Ptr(dst, oPos, value.millisecond / 10); }
+                    else { oPos = DateParser.WriteIntInlinePtr(dst, oPos, value.millisecond / 100); }
                     break;
                 case 116: // t AM/PM
-                    outBuf[oPos] = (byte)(value.hour < 12 ? 65 : 80);
-                    outBuf[oPos + 1] = 77;
+                    NativeMemory.At<byte>(dst, (long)oPos) = (byte)(value.hour < 12 ? 65 : 80);
+                    NativeMemory.At<byte>(dst, (long)(oPos + 1)) = (byte)77;
                     oPos = oPos + 2;
                     break;
                 default:
-                    for (int di = 0; di < len; di = di + 1) {
-                        outBuf[oPos + di] = (byte)c;
+                    if (len == 1) {
+                        NativeMemory.At<byte>(dst, (long)oPos) = (byte)c;
+                        oPos = oPos + 1;
+                    } else {
+                        for (int di = 0; di < len; di = di + 1) {
+                            NativeMemory.At<byte>(dst, (long)(oPos + di)) = (byte)c;
+                        }
+                        oPos = oPos + len;
                     }
-                    oPos = oPos + len;
                     break;
             }
             i = j;
         }
-        return Encoding.GetString(outBuf, 0, oPos);
+        return Buffer.GetString(outBuf, 0, oPos);
     }
 
-    private static int Read2Span(Span<byte> tb, int at, int tn) {
+    [AlwaysInline]
+    private static int Read2Ptr(nint tb, int at, int tn) {
         if (at + 2 > tn) { return -1; }
-        int d0 = (tb[at] & 255) - 48;
-        int d1 = (tb[at + 1] & 255) - 48;
-        if (d0 < 0 || d0 > 9 || d1 < 0 || d1 > 9) { return -1; }
+        int d0 = (int)NativeMemory.At<byte>(tb, (long)at) - 48;
+        int d1 = (int)NativeMemory.At<byte>(tb, (long)(at + 1)) - 48;
+        if ((d0 | d1) < 0 || d0 > 9 || d1 > 9) { return -1; }
         return d0 * 10 + d1;
     }
 
-    private static int Read1Or2Span(Span<byte> tb, int at, int tn, out int consumed) {
+    [AlwaysInline]
+    private static int Read1Or2Ptr(nint tb, int at, int tn, out int consumed) {
         consumed = 0;
         if (at >= tn) { return -1; }
-        int d0 = (tb[at] & 255) - 48;
+        int d0 = (int)NativeMemory.At<byte>(tb, (long)at) - 48;
         if (d0 < 0 || d0 > 9) { return -1; }
         consumed = 1;
         if (at + 1 < tn) {
-            int d1 = (tb[at + 1] & 255) - 48;
+            int d1 = (int)NativeMemory.At<byte>(tb, (long)(at + 1)) - 48;
             if (d1 >= 0 && d1 <= 9) {
                 consumed = 2;
                 return d0 * 10 + d1;
@@ -896,7 +924,7 @@ public class DateParser {
         return d0;
     }
 
-    // 按模式串精确解析；失败返回 null（Span 零分配直扫 + switch 跳表）。
+    // 按模式串精确解析；失败返回 null（NativeMemory 零边界检查直扫 + switch 跳表）。
     public static DateTime TryParseExact(string text, string pattern) {
         if (text == null || pattern == null) { return null; }
         int year = 0; int month = 1; int day = 1;
@@ -906,15 +934,15 @@ public class DateParser {
 
         int ti = 0; int tn = text.Length;
         int pi = 0; int pn = pattern.Length;
-        Span<byte> tb = tn > 0 ? new Span<byte>((nint)text, tn) : new Span<byte>(0, 0);
-        Span<byte> pb = pn > 0 ? new Span<byte>((nint)pattern, pn) : new Span<byte>(0, 0);
+        nint tb = (nint)text;
+        nint pb = (nint)pattern;
         bool inQuote = false;
         while (pi < pn) {
-            int c = pb[pi] & 255;
+            int c = (int)NativeMemory.At<byte>(pb, (long)pi);
             if (c == 39) {
                 if (inQuote) {
-                    if (pi + 1 < pn && (pb[pi + 1] & 255) == 39) {
-                        if (ti >= tn || (tb[ti] & 255) != 39) { return null; }
+                    if (pi + 1 < pn && (int)NativeMemory.At<byte>(pb, (long)(pi + 1)) == 39) {
+                        if (ti >= tn || (int)NativeMemory.At<byte>(tb, (long)ti) != 39) { return null; }
                         ti = ti + 1;
                         pi = pi + 2;
                         continue;
@@ -928,27 +956,27 @@ public class DateParser {
                 continue;
             }
             if (inQuote) {
-                if (ti >= tn || (tb[ti] & 255) != c) { return null; }
+                if (ti >= tn || (int)NativeMemory.At<byte>(tb, (long)ti) != c) { return null; }
                 ti = ti + 1;
                 pi = pi + 1;
                 continue;
             }
             int pj = pi + 1;
-            while (pj < pn && (pb[pj] & 255) == c) { pj = pj + 1; }
+            while (pj < pn && (int)NativeMemory.At<byte>(pb, (long)pj) == c) { pj = pj + 1; }
             int len = pj - pi;
             switch (c) {
                 case 121: // y
                     if (len >= 4) {
                         if (ti + 4 > tn) { return null; }
-                        int y0 = (tb[ti] & 255) - 48;
-                        int y1 = (tb[ti + 1] & 255) - 48;
-                        int y2 = (tb[ti + 2] & 255) - 48;
-                        int y3 = (tb[ti + 3] & 255) - 48;
+                        int y0 = (int)NativeMemory.At<byte>(tb, (long)ti) - 48;
+                        int y1 = (int)NativeMemory.At<byte>(tb, (long)(ti + 1)) - 48;
+                        int y2 = (int)NativeMemory.At<byte>(tb, (long)(ti + 2)) - 48;
+                        int y3 = (int)NativeMemory.At<byte>(tb, (long)(ti + 3)) - 48;
                         if ((y0 | y1 | y2 | y3) < 0 || y0 > 9 || y1 > 9 || y2 > 9 || y3 > 9) { return null; }
                         year = y0 * 1000 + y1 * 100 + y2 * 10 + y3;
                         ti = ti + 4;
                     } else {
-                        int v = DateParser.Read2Span(tb, ti, tn);
+                        int v = DateParser.Read2Ptr(tb, ti, tn);
                         if (v < 0) { return null; }
                         year = DateParser.TwoDigitYear(v);
                         ti = ti + 2;
@@ -957,12 +985,12 @@ public class DateParser {
                     break;
                 case 77: // M
                     if (len >= 2) {
-                        int v = DateParser.Read2Span(tb, ti, tn);
+                        int v = DateParser.Read2Ptr(tb, ti, tn);
                         if (v < 0) { return null; }
                         month = v; ti = ti + 2;
                     } else {
                         int consumed = 0;
-                        int v = DateParser.Read1Or2Span(tb, ti, tn, out consumed);
+                        int v = DateParser.Read1Or2Ptr(tb, ti, tn, out consumed);
                         if (v < 0) { return null; }
                         month = v; ti = ti + consumed;
                     }
@@ -970,12 +998,12 @@ public class DateParser {
                     break;
                 case 100: // d
                     if (len >= 2) {
-                        int v = DateParser.Read2Span(tb, ti, tn);
+                        int v = DateParser.Read2Ptr(tb, ti, tn);
                         if (v < 0) { return null; }
                         day = v; ti = ti + 2;
                     } else {
                         int consumed = 0;
-                        int v = DateParser.Read1Or2Span(tb, ti, tn, out consumed);
+                        int v = DateParser.Read1Or2Ptr(tb, ti, tn, out consumed);
                         if (v < 0) { return null; }
                         day = v; ti = ti + consumed;
                     }
@@ -984,36 +1012,36 @@ public class DateParser {
                 case 72: // H
                 case 104: // h
                     if (len >= 2) {
-                        int v = DateParser.Read2Span(tb, ti, tn);
+                        int v = DateParser.Read2Ptr(tb, ti, tn);
                         if (v < 0) { return null; }
                         hour = v; ti = ti + 2;
                     } else {
                         int consumed = 0;
-                        int v = DateParser.Read1Or2Span(tb, ti, tn, out consumed);
+                        int v = DateParser.Read1Or2Ptr(tb, ti, tn, out consumed);
                         if (v < 0) { return null; }
                         hour = v; ti = ti + consumed;
                     }
                     break;
                 case 109: // m 分
                     if (len >= 2) {
-                        int v = DateParser.Read2Span(tb, ti, tn);
+                        int v = DateParser.Read2Ptr(tb, ti, tn);
                         if (v < 0) { return null; }
                         minute = v; ti = ti + 2;
                     } else {
                         int consumed = 0;
-                        int v = DateParser.Read1Or2Span(tb, ti, tn, out consumed);
+                        int v = DateParser.Read1Or2Ptr(tb, ti, tn, out consumed);
                         if (v < 0) { return null; }
                         minute = v; ti = ti + consumed;
                     }
                     break;
                 case 115: // s 秒
                     if (len >= 2) {
-                        int v = DateParser.Read2Span(tb, ti, tn);
+                        int v = DateParser.Read2Ptr(tb, ti, tn);
                         if (v < 0) { return null; }
                         second = v; ti = ti + 2;
                     } else {
                         int consumed = 0;
-                        int v = DateParser.Read1Or2Span(tb, ti, tn, out consumed);
+                        int v = DateParser.Read1Or2Ptr(tb, ti, tn, out consumed);
                         if (v < 0) { return null; }
                         second = v; ti = ti + consumed;
                     }
@@ -1023,7 +1051,7 @@ public class DateParser {
                     if (ti + w > tn) { return null; }
                     int fv = 0;
                     for (int k = 0; k < w; k = k + 1) {
-                        int dg = (tb[ti + k] & 255) - 48;
+                        int dg = (int)NativeMemory.At<byte>(tb, (long)(ti + k)) - 48;
                         if (dg < 0 || dg > 9) { return null; }
                         fv = fv * 10 + dg;
                     }
@@ -1034,8 +1062,8 @@ public class DateParser {
                     break;
                 case 116: // t AM/PM
                     if (ti + 2 > tn) { return null; }
-                    int a0 = tb[ti] & 255;
-                    int a1 = tb[ti + 1] & 255;
+                    int a0 = (int)NativeMemory.At<byte>(tb, (long)ti);
+                    int a1 = (int)NativeMemory.At<byte>(tb, (long)(ti + 1));
                     if (a0 >= 97 && a0 <= 122) { a0 = a0 - 32; }
                     if (a1 >= 97 && a1 <= 122) { a1 = a1 - 32; }
                     if (a1 != 77 || (a0 != 65 && a0 != 80)) { return null; }
@@ -1045,7 +1073,7 @@ public class DateParser {
                     break;
                 default:
                     for (int k = 0; k < len; k = k + 1) {
-                        if (ti >= tn || (tb[ti] & 255) != (pb[pi + k] & 255)) { return null; }
+                        if (ti >= tn || (int)NativeMemory.At<byte>(tb, (long)ti) != (int)NativeMemory.At<byte>(pb, (long)(pi + k))) { return null; }
                         ti = ti + 1;
                     }
                     break;
@@ -1082,10 +1110,8 @@ public class DateParser {
     public static string Pad2(int v) {
         if (v >= 0 && v < 100) {
             byte[] b = new byte[2];
-            int q = v / 10;
-            b[0] = (byte)(48 + q);
-            b[1] = (byte)(48 + (v - q * 10));
-            return Encoding.GetString(b, 0, 2);
+            DateParser.WritePad2Ptr((nint)b, 0, v);
+            return Buffer.GetString(b, 0, 2);
         }
         if (v < 0) { return "0" + Convert.ToString(0L - (long)v); }
         return Convert.ToString(v);
@@ -1095,13 +1121,8 @@ public class DateParser {
     public static string Pad3(int v) {
         if (v >= 0 && v < 1000) {
             byte[] b = new byte[3];
-            int h = v / 100;
-            int r = v - h * 100;
-            int t = r / 10;
-            b[0] = (byte)(48 + h);
-            b[1] = (byte)(48 + t);
-            b[2] = (byte)(48 + (r - t * 10));
-            return Encoding.GetString(b, 0, 3);
+            DateParser.WritePad3Ptr((nint)b, 0, v);
+            return Buffer.GetString(b, 0, 3);
         }
         if (v < 0) { return "000"; }
         return Convert.ToString(v);
@@ -1111,16 +1132,8 @@ public class DateParser {
     public static string Pad4(int v) {
         if (v >= 0 && v < 10000) {
             byte[] b = new byte[4];
-            int th = v / 1000;
-            int r1 = v - th * 1000;
-            int h = r1 / 100;
-            int r2 = r1 - h * 100;
-            int t = r2 / 10;
-            b[0] = (byte)(48 + th);
-            b[1] = (byte)(48 + h);
-            b[2] = (byte)(48 + t);
-            b[3] = (byte)(48 + (r2 - t * 10));
-            return Encoding.GetString(b, 0, 4);
+            DateParser.WritePad4Ptr((nint)b, 0, v);
+            return Buffer.GetString(b, 0, 4);
         }
         if (v < 0) { return "0000"; }
         return Convert.ToString(v);

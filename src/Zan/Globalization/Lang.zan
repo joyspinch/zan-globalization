@@ -28,15 +28,19 @@ public class Lang {
 
     private static string packLock = "Zan.Globalization.Lang.packLock";
     private static long dirsEpoch = 0L;
+    private static string activeChainCode = "";
+    private static Dictionary<string, string>[]? activeChainPacks = null;
     private static const long MAX_LANG_FILE_BYTES = 16777216L;
 
     private static bool IsSafeCode(string c) {
         if (c == null || c.Length == 0) { return false; }
-        if (c == "." || (c[0] & 255) == 46) { return false; }
-        for (int i = 0; i < c.Length; i = i + 1) {
-            int b = c[i] & 255;
+        int n = c.Length;
+        nint p = (nint)c;
+        if ((int)NativeMemory.At<byte>(p, 0L) == 46) { return false; }
+        for (int i = 0; i < n; i = i + 1) {
+            int b = (int)NativeMemory.At<byte>(p, (long)i);
             if (b < 32 || b == 47 || b == 58 || b == 92 || b == 127) { return false; }
-            if (b == 46 && i + 1 < c.Length && (c[i + 1] & 255) == 46) { return false; }
+            if (b == 46 && i + 1 < n && (int)NativeMemory.At<byte>(p, (long)(i + 1)) == 46) { return false; }
         }
         return true;
     }
@@ -82,9 +86,7 @@ public class Lang {
                 Lang.builtins = bs;
             }
             Dictionary<string, string> dst;
-            if (bs.ContainsKey(langCode)) {
-                dst = bs[langCode];
-            } else {
+            if (!bs.TryGetValue(langCode, out dst)) {
                 dst = new Dictionary<string, string>();
                 bs[langCode] = dst;
             }
@@ -96,6 +98,8 @@ public class Lang {
             }
             Dictionary<string, Dictionary<string, string>?>? ps = Lang.packs;
             if (ps != null) { ps.Remove(langCode); }
+            Lang.activeChainCode = "";
+            Lang.activeChainPacks = null;
         }
     }
 
@@ -112,7 +116,8 @@ public class Lang {
             Dictionary<string, Dictionary<string, string>>? bs = Lang.builtins;
             if (bs != null && bs.Count > 0) {
                 foreach (string bk in bs) {
-                    if (bs.ContainsKey(bk) && bs[bk].Count > 0) {
+                    Dictionary<string, string> b;
+                    if (bs.TryGetValue(bk, out b) && b.Count > 0) {
                         return true;
                     }
                 }
@@ -127,8 +132,8 @@ public class Lang {
             Dictionary<string, Dictionary<string, string>?>? ps = Lang.packs;
             if (ps != null && ps.Count > 0) {
                 foreach (string pk in ps) {
-                    Dictionary<string, string>? p = ps.ContainsKey(pk) ? ps[pk] : null;
-                    if (p != null && p.Count > 0) {
+                    Dictionary<string, string>? p = null;
+                    if (ps.TryGetValue(pk, out p) && p != null && p.Count > 0) {
                         return true;
                     }
                 }
@@ -146,6 +151,8 @@ public class Lang {
         lock (Lang.packLock) {
             if (Lang.code == next) { return false; }
             Lang.code = next;
+            Lang.activeChainCode = "";
+            Lang.activeChainPacks = null;
             return true;
         }
     }
@@ -175,28 +182,64 @@ public class Lang {
             Lang.dirsEpoch = Lang.dirsEpoch + 1L;
             Dictionary<string, Dictionary<string, string>?>? ps = Lang.packs;
             if (ps != null) { ps.Clear(); }
+            Lang.activeChainCode = "";
+            Lang.activeChainPacks = null;
             cur = Lang.code;
         }
         if (cur != "") { Lang.Pack(cur); }
     }
 
-    // 两参查找：key 为英文原文，dflt 为缺省串；沿当前语言及其 BCP-47 父链查找，命中返回译文，否则回退 dflt。
-    public static string Tr(string key, string dflt) {
-        string cur = "";
+    private static Dictionary<string, string>[] ResolveActiveChain(string cur) {
+        long epoch = 0L;
         lock (Lang.packLock) {
-            cur = Lang.code;
+            if (Lang.activeChainPacks != null && Lang.activeChainCode == cur) {
+                return Lang.activeChainPacks;
+            }
+            epoch = Lang.dirsEpoch;
         }
-        if (cur == "" || key == null || key == "") { return dflt; }
+        Dictionary<string, string>[] tmp = new Dictionary<string, string>[4];
+        int cnt = 0;
         string probe = cur;
         int guard = 0;
         while (probe != "" && guard < 4) {
-            Dictionary<string, string>? pack = Lang.Pack(probe);
-            if (pack != null) {
-                string v = "";
-                if (pack.TryGetValue(key, out v)) { return v; }
+            Dictionary<string, string>? p = Lang.Pack(probe);
+            if (p != null) {
+                tmp[cnt] = p;
+                cnt = cnt + 1;
             }
             probe = Lang.ParentCode(probe);
             guard = guard + 1;
+        }
+        Dictionary<string, string>[] chain = new Dictionary<string, string>[cnt];
+        for (int i = 0; i < cnt; i = i + 1) {
+            chain[i] = tmp[i];
+        }
+        lock (Lang.packLock) {
+            if (Lang.dirsEpoch == epoch && Lang.code == cur) {
+                Lang.activeChainCode = cur;
+                Lang.activeChainPacks = chain;
+            }
+        }
+        return chain;
+    }
+
+    // 两参查找：key 为英文原文，dflt 为缺省串；沿预解析的 BCP-47 父链无锁查找，命中返回译文，否则回退 dflt。
+    public static string Tr(string key, string dflt) {
+        if (key == null || key == "") { return dflt; }
+        string cur = "";
+        Dictionary<string, string>[]? chain = null;
+        lock (Lang.packLock) {
+            cur = Lang.code;
+            if (cur == "") { return dflt; }
+            if (Lang.activeChainPacks != null && Lang.activeChainCode == cur) {
+                chain = Lang.activeChainPacks;
+            }
+        }
+        Dictionary<string, string>[] resolved = chain != null ? chain : Lang.ResolveActiveChain(cur);
+        int n = resolved.Length;
+        for (int i = 0; i < n; i = i + 1) {
+            string v = "";
+            if (resolved[i].TryGetValue(key, out v)) { return v; }
         }
         return dflt;
     }
@@ -229,8 +272,9 @@ public class Lang {
         long epoch = 0L;
         lock (Lang.packLock) {
             Dictionary<string, Dictionary<string, string>?>? ps0 = Lang.packs;
-            if (ps0 != null && ps0.ContainsKey(code)) {
-                return ps0[code];
+            Dictionary<string, string>? cached = null;
+            if (ps0 != null && ps0.TryGetValue(code, out cached)) {
+                return cached;
             }
             epoch = Lang.dirsEpoch;
             Dictionary<string, Dictionary<string, string>>? bs = Lang.builtins;
@@ -288,8 +332,9 @@ public class Lang {
                 ps1 = new Dictionary<string, Dictionary<string, string>?>();
                 Lang.packs = ps1;
             }
-            if (ps1.ContainsKey(code)) {
-                return ps1[code];
+            Dictionary<string, string>? existing = null;
+            if (ps1.TryGetValue(code, out existing)) {
+                return existing;
             }
             ps1[code] = pack;
             return pack;

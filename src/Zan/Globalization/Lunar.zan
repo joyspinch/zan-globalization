@@ -10,13 +10,16 @@ public class Lunar {
     static int[] yearDaysPrefix;
     static int totalDaysCached;
     static int anchorDaysCached;
+    static int epoch1900Jan1Cached;
     static byte[] jieQiDays;
     static string yearDataCached;
     static string jieQiDataCached;
     static string[] ganNames;
     static string[] zhiNames;
+    static string[] ganZhi60;
     static string[] animalNames;
     static string[] monthBases;
+    static string[] leapMonthNames;
     static string[] digitCns;
     static string[] dayNames;
     static string[] termNames;
@@ -25,10 +28,18 @@ public class Lunar {
         if (Lunar.tablesReady) { return; }
         lock (Lunar.tableLock) {
             if (Lunar.tablesReady) { return; }
-            Lunar.ganNames = new string[] { "甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸" };
-            Lunar.zhiNames = new string[] { "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥" };
+            string[] gans = new string[] { "甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸" };
+            string[] zhis = new string[] { "子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥" };
+            string[] gz60 = new string[60];
+            for (int i = 0; i < 60; i = i + 1) {
+                gz60[i] = gans[i % 10] + zhis[i % 12];
+            }
+            Lunar.ganNames = gans;
+            Lunar.zhiNames = zhis;
+            Lunar.ganZhi60 = gz60;
             Lunar.animalNames = new string[] { "鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪" };
             Lunar.monthBases = new string[] { "正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月" };
+            Lunar.leapMonthNames = new string[] { "闰正月", "闰二月", "闰三月", "闰四月", "闰五月", "闰六月", "闰七月", "闰八月", "闰九月", "闰十月", "闰冬月", "闰腊月" };
             Lunar.digitCns = new string[] { "一", "二", "三", "四", "五", "六", "七", "八", "九" };
             Lunar.dayNames = new string[] {
                 "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
@@ -76,9 +87,70 @@ public class Lunar {
             }
             Lunar.jieQiDays = jqd;
             Lunar.anchorDaysCached = DateTime.DaysFromCivil(1900, 1, 31);
+            Lunar.epoch1900Jan1Cached = DateTime.DaysFromCivil(1900, 1, 1);
             Lunar.totalDaysCached = DateTime.DaysFromCivil(2100, 12, 31) - Lunar.anchorDaysCached + 1;
             Lunar.tablesReady = true;
         }
+    }
+
+    internal static string GanZhi60(int idx) {
+        Lunar.EnsureTables();
+        return Lunar.ganZhi60[Lunar.Mod(idx, 60)];
+    }
+
+    internal static string LeapMonthName(int m) {
+        if (m < 1 || m > 12) { return ""; }
+        Lunar.EnsureTables();
+        return Lunar.leapMonthNames[m - 1];
+    }
+
+    internal static string MonthGanZhiForSolar(int solarYear, int solarMonth, int solarDay) {
+        Lunar.EnsureTables();
+        int jieYear;
+        int k;
+        if (solarMonth >= 1 && solarMonth <= 12
+            && ((solarYear >= 1901 && solarYear <= 2100)
+                || (solarYear == 1900 && (solarMonth > 1 || solarDay >= (Lunar.jieQiDays[0] & 255))))) {
+            if (solarMonth == 1) {
+                jieYear = solarYear - 1;
+                int jqDay = Lunar.jieQiDays[(solarYear - 1900) * 24] & 255;
+                k = solarDay >= jqDay ? 11 : 10;
+            } else {
+                int jqDay = Lunar.jieQiDays[(solarYear - 1900) * 24 + (solarMonth - 1) * 2] & 255;
+                if (solarDay >= jqDay) {
+                    jieYear = solarYear;
+                    k = solarMonth - 2;
+                } else if (solarMonth == 2) {
+                    jieYear = solarYear - 1;
+                    k = 11;
+                } else {
+                    jieYear = solarYear;
+                    k = solarMonth - 3;
+                }
+            }
+        } else {
+            int lichunDay = Lunar.JieQiDay(solarYear, 2);
+            if (lichunDay <= 0) { lichunDay = 4; }
+            int lichun = DateTime.DaysFromCivil(solarYear, 2, lichunDay);
+            int today = DateTime.DaysFromCivil(solarYear, solarMonth, solarDay);
+            jieYear = today < lichun ? (solarYear - 1) : solarYear;
+            int last = -1;
+            for (int i = 0; i < 12; i = i + 1) {
+                int yy = i == 11 ? (jieYear + 1) : jieYear;
+                if (yy < 1900 || yy > 2100) { continue; }
+                int term = Lunar.Mod((i + 1) * 2, 24);
+                int jqDay = Lunar.JieQiDay(yy, term);
+                if (jqDay <= 0) { continue; }
+                int d0 = DateTime.DaysFromCivil(yy, term / 2 + 1, jqDay);
+                if (d0 <= today) { last = i; }
+            }
+            k = last < 0 ? 0 : last;
+        }
+        int yearIdx = Lunar.Mod(jieYear - 1984, 60);
+        int firstGan = (yearIdx % 10 % 5) * 2 + 2;
+        int mg = Lunar.Mod(firstGan + k, 10);
+        int mz = Lunar.Mod(k + 2, 12);
+        return Lunar.ganZhi60[Lunar.Mod(6 * mg - 5 * mz, 60)];
     }
 
     // ---- 干支/生肖名称表(每字 UTF-8 3 字节) ----
@@ -299,29 +371,59 @@ public class Lunar {
         return Lunar.FromSolar(now.Year(), now.Month(), now.Day());
     }
 
+    private static int SolarToLunarYear(int year, int month, int day) {
+        if (month < 1 || month > 12 || day < 1 || day > DateTime.DaysInMonth(year, month)) {
+            throw new ArgumentException("无效的公历日期");
+        }
+        Lunar.EnsureTables();
+        int days = DateTime.DaysFromCivil(year, month, day);
+        int offset = days - Lunar.anchorDaysCached;
+        if (offset < 0 || offset >= Lunar.totalDaysCached) {
+            throw new ArgumentException("日期超出农历支持范围 1900-01-31 ~ 2100-12-31");
+        }
+        int[] pref = Lunar.yearDaysPrefix;
+        int lo = 0;
+        int hi = 200;
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >> 1;
+            if (pref[mid] <= offset) { lo = mid; }
+            else { hi = mid - 1; }
+        }
+        return 1900 + lo;
+    }
+
     // ---- 便捷查询(公历参数版) ----
 
     // 年干支(以农历正月初一为界)。
     public static string YearGanZhi(int year, int month, int day) {
-        return Lunar.FromSolar(year, month, day).YearGanZhi();
+        return Lunar.GanZhi60(Lunar.SolarToLunarYear(year, month, day) - 1984);
     }
 
     // 月干支(以节气月为界)。
     public static string MonthGanZhi(int year, int month, int day) {
-        return Lunar.FromSolar(year, month, day).MonthGanZhi();
+        if (month < 1 || month > 12 || day < 1 || day > DateTime.DaysInMonth(year, month)) {
+            throw new ArgumentException("无效的公历日期");
+        }
+        Lunar.EnsureTables();
+        int offset = DateTime.DaysFromCivil(year, month, day) - Lunar.anchorDaysCached;
+        if (offset < 0 || offset >= Lunar.totalDaysCached) {
+            throw new ArgumentException("日期超出农历支持范围 1900-01-31 ~ 2100-12-31");
+        }
+        return Lunar.MonthGanZhiForSolar(year, month, day);
     }
 
     // 日干支,如 "甲辰"。按公历日直接计算,不限于农历支持范围。
     public static string DayGanZhi(int year, int month, int day) {
+        Lunar.EnsureTables();
         int idx = Lunar.Mod(
-            Lunar.DaysFromCivil(year, month, day)
-            - Lunar.DaysFromCivil(1900, 1, 1) + 10, 60);  // 1900-01-01 = 甲戌
-        return Lunar.GanName(idx) + Lunar.ZhiName(idx);
+            DateTime.DaysFromCivil(year, month, day)
+            - Lunar.epoch1900Jan1Cached + 10, 60);  // 1900-01-01 = 甲戌
+        return Lunar.ganZhi60[idx];
     }
 
     // 生肖(以农历正月初一为界)。
     public static string Zodiac(int year, int month, int day) {
-        return Lunar.FromSolar(year, month, day).Zodiac();
+        return Lunar.AnimalName(Lunar.SolarToLunarYear(year, month, day) - 1984);
     }
 
     // 当日节气名(小寒..冬至);非节气日返回 ""。
