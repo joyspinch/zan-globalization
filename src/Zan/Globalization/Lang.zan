@@ -103,7 +103,7 @@ public class Lang {
     }
 
     // 当前语言代码。
-    public static string Code() {
+    public static string? Code() {
         lock (Lang.packLock) {
             return Lang.code;
         }
@@ -192,7 +192,7 @@ public class Lang {
         long epoch = 0L;
         lock (Lang.packLock) {
             if (Lang.activeChainPacks != null && Lang.activeChainCode == cur) {
-                return Lang.activeChainPacks;
+                return Lang.activeChainPacks!;
             }
             epoch = Lang.dirsEpoch;
         }

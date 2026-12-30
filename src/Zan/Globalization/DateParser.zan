@@ -68,7 +68,7 @@ public class DateParser {
     }
 
     [AlwaysInline]
-    private static DateTime MakeDateTime(int year, int month, int day,
+    private static DateTime? MakeDateTime(int year, int month, int day,
                                          int hour, int minute, int second,
                                          int ms, int offsetMinutes) {
         long e = (long)DateTime.DaysFromCivil(year, month, day) * 86400L
@@ -80,7 +80,7 @@ public class DateParser {
     // 高频 ISO-8601 单遍零分配零边界检查快路径：
     // YYYY-MM-DD[ (T|t|' ') HH:MM[:SS[.fff...]] [Z|z|±HH:MM|±HHMM|±HH] ]
     // 返回 null 时由调用方回落至 ParseGeneral（或已确认为非法 ISO 日期）。
-    private static DateTime TryParseIsoFast(nint sb, int start, int end, out bool definitiveFail) {
+    private static DateTime? TryParseIsoFast(nint sb, int start, int end, out bool definitiveFail) {
         definitiveFail = false;
         int len = end - start;
         if (len < 10) { return null; }
@@ -220,7 +220,7 @@ public class DateParser {
     }
 
     // 宽松解析日期文本；失败返回 null。
-    public static DateTime TryParse(string text) {
+    public static DateTime? TryParse(string text) {
         if (text == null) { return null; }
         int tlen = text.Length;
         if (tlen == 0) { return null; }
@@ -236,7 +236,7 @@ public class DateParser {
         // 高频 ISO-8601 零分配单遍快路径（免 UtcNow 与 ToLower）
         if (c0 >= 48 && c0 <= 57 && len >= 10) {
             bool definitiveFail = false;
-            DateTime iso = DateParser.TryParseIsoFast(sb, start, end, out definitiveFail);
+            DateTime? iso = DateParser.TryParseIsoFast(sb, start, end, out definitiveFail);
             if (iso != null) { return iso; }
             if (definitiveFail) { return null; }
         }
@@ -268,7 +268,7 @@ public class DateParser {
 
     // 宽松解析日期文本；失败抛错。
     public static DateTime Parse(string text) {
-        DateTime r = DateParser.TryParse(text);
+        DateTime? r = DateParser.TryParse(text);
         if (r == null) {
             throw new Exception("无法解析日期：" + (text == null ? "(null)" : text));
         }
@@ -354,7 +354,7 @@ public class DateParser {
     }
 
     // 宽松解析的核心（零子串、零 ToLower、零边界检查、按需懒取 UtcNow）。
-    static DateTime ParseGeneralSlice(nint sb, int i, int n) {
+    static DateTime? ParseGeneralSlice(nint sb, int i, int n) {
         int year = 0; int month = 0; int day = 0;
         bool haveYear = false; bool haveMonth = false; bool haveDay = false;
         int hour = 0; int minute = 0; int second = 0; int ms = 0;
@@ -925,7 +925,7 @@ public class DateParser {
     }
 
     // 按模式串精确解析；失败返回 null（NativeMemory 零边界检查直扫 + switch 跳表）。
-    public static DateTime TryParseExact(string text, string pattern) {
+    public static DateTime? TryParseExact(string text, string pattern) {
         if (text == null || pattern == null) { return null; }
         int year = 0; int month = 1; int day = 1;
         int hour = 0; int minute = 0; int second = 0; int ms = 0;
@@ -1097,7 +1097,7 @@ public class DateParser {
 
     // 按模式串精确解析；失败抛错。
     public static DateTime ParseExact(string text, string pattern) {
-        DateTime r = DateParser.TryParseExact(text, pattern);
+        DateTime? r = DateParser.TryParseExact(text, pattern);
         if (r == null) {
             throw new Exception("无法按模式解析日期：" +
                 (text == null ? "(null)" : text) + " / " +
