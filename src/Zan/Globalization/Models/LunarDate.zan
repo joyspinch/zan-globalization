@@ -1,4 +1,3 @@
-using System;
 namespace Zan.Globalization;
 
 // 一个农历日期:年/月/日 + 是否闰月,及干支/生肖/中文名查询。
