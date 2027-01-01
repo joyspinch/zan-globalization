@@ -4,7 +4,7 @@ version = "1.0.0"
 description = "Key-based localization (Lang, Apple .strings-style), Lunar calendar with ganzhi/zodiac, and lenient date parsing with pattern formatting for Zan — pure Zan, no native dependencies"
 author = "Zan Team"
 license = "LicenseRef-Zan-MIT-Custom"
-capabilities = ["File", "Process"]
+capabilities = ["File", "Process", "Native"]
 
 [dependencies]
 Zan.Json = { version = "^1.0.0", source = "github:joyspinch/zan-json#main" }
